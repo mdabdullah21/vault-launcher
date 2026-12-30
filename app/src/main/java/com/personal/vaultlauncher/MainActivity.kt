@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -188,6 +189,38 @@ private fun VaultLauncherApp(
         }
     }
 
+    fun uninstallApp(app: AppInfo) {
+        try {
+            val uninstallIntent = Intent(
+                Intent.ACTION_DELETE,
+                Uri.parse("package:${app.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activity.startActivity(uninstallIntent)
+        } catch (_: Throwable) {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("Cannot uninstall ${app.name}")
+            }
+        }
+    }
+
+    fun openAppInfo(app: AppInfo) {
+        try {
+            val infoIntent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${app.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activity.startActivity(infoIntent)
+        } catch (_: Throwable) {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("Cannot open App Info for ${app.name}")
+            }
+        }
+    }
+
     fun triggerVaultAuthentication() {
         BiometricHelper.authenticate(
             activity = activity,
@@ -237,6 +270,8 @@ private fun VaultLauncherApp(
                             isDefaultLauncher = isDefaultHome,
                             onOpenDefaultHomeSettings = ::openDefaultHomeSettings,
                             onLaunchApp = ::launchApp,
+                            onUninstallApp = ::uninstallApp,
+                            onOpenAppInfo = ::openAppInfo,
                             onTriggerVault = ::triggerVaultAuthentication
                         )
                     }

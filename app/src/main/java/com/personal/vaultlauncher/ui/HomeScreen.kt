@@ -40,15 +40,19 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Face
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -103,10 +107,13 @@ fun HomeScreen(
     isDefaultLauncher: Boolean,
     onOpenDefaultHomeSettings: () -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
+    onUninstallApp: (AppInfo) -> Unit,
+    onOpenAppInfo: (AppInfo) -> Unit,
     onTriggerVault: () -> Unit
 ) {
     var isAppDrawerOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var selectedAppForMenu by remember { mutableStateOf<AppInfo?>(null) }
     var currentTimeMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val haptics = LocalHapticFeedback.current
 
@@ -304,7 +311,11 @@ fun HomeScreen(
                                     Box(modifier = Modifier.weight(1f)) {
                                         AppGridItem(
                                             app = app,
-                                            onClick = { onLaunchApp(app) }
+                                            onClick = { onLaunchApp(app) },
+                                            onLongClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                selectedAppForMenu = app
+                                            }
                                         )
                                     }
                                 }
@@ -401,7 +412,13 @@ fun HomeScreen(
                                 borderColor = Color(0x28FFFFFF),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(percent = 23))
-                                    .clickable { onLaunchApp(app) }
+                                    .combinedClickable(
+                                        onClick = { onLaunchApp(app) },
+                                        onLongClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            selectedAppForMenu = app
+                                        }
+                                    )
                             )
                         }
                     }
@@ -448,9 +465,29 @@ fun HomeScreen(
                     searchQuery = ""
                     onLaunchApp(app)
                 },
+                onLongPressApp = { app ->
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    selectedAppForMenu = app
+                },
                 onClose = {
                     isAppDrawerOpen = false
                     searchQuery = ""
+                }
+            )
+        }
+
+        // ==================== LAYER 3: IPHONE APP QUICK ACTIONS MENU ====================
+        selectedAppForMenu?.let { app ->
+            AppContextActionDialog(
+                app = app,
+                onDismiss = { selectedAppForMenu = null },
+                onAppInfo = {
+                    selectedAppForMenu = null
+                    onOpenAppInfo(app)
+                },
+                onUninstall = {
+                    selectedAppForMenu = null
+                    onUninstallApp(app)
                 }
             )
         }
@@ -463,6 +500,7 @@ private fun AppDrawerOverlay(
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
+    onLongPressApp: (AppInfo) -> Unit,
     onClose: () -> Unit
 ) {
     val gridState = rememberLazyGridState()
@@ -584,7 +622,8 @@ private fun AppDrawerOverlay(
                     ) { app ->
                         AppGridItem(
                             app = app,
-                            onClick = { onLaunchApp(app) }
+                            onClick = { onLaunchApp(app) },
+                            onLongClick = { onLongPressApp(app) }
                         )
                     }
                 }
@@ -714,18 +753,29 @@ internal fun LauncherSearchBar(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun AppGridItem(
     app: AppInfo,
     isVaultItem: Boolean = false,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .then(
+                if (onLongClick != null) {
+                    Modifier.combinedClickable(
+                        onClick = onClick,
+                        onLongClick = onLongClick
+                    )
+                } else {
+                    Modifier.clickable(onClick = onClick)
+                }
+            )
             .padding(vertical = 3.dp, horizontal = 2.dp)
     ) {
         AppIconSquircle(
@@ -780,6 +830,103 @@ internal fun AppIconSquircle(
                     tint = EmeraldAccent,
                     modifier = Modifier.size(size * 0.5f)
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppContextActionDialog(
+    app: AppInfo,
+    onDismiss: () -> Unit,
+    onAppInfo: () -> Unit,
+    onUninstall: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Color(0xF01C2029),
+            border = BorderStroke(1.dp, VaultBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 16.dp)
+                ) {
+                    AppIconSquircle(
+                        app = app,
+                        size = 44.dp,
+                        borderColor = VaultBorder
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = app.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = app.packageName,
+                            style = MaterialTheme.typography.labelSmall.copy(color = TextMuted),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = VaultBorder)
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onAppInfo)
+                        .padding(horizontal = 18.dp, vertical = 15.dp)
+                ) {
+                    Text(
+                        text = "App Info",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Medium
+                        )
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = "App Info",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                HorizontalDivider(color = VaultBorder)
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onUninstall)
+                        .padding(horizontal = 18.dp, vertical = 15.dp)
+                ) {
+                    Text(
+                        text = "Delete App",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            color = Color(0xFFFB7185),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Uninstall App",
+                        tint = Color(0xFFFB7185),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }
