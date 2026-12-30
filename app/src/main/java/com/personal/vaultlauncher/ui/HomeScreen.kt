@@ -30,11 +30,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -64,12 +64,15 @@ import androidx.compose.ui.unit.sp
 import com.personal.vaultlauncher.data.AppInfo
 import com.personal.vaultlauncher.ui.theme.EmeraldAccent
 import com.personal.vaultlauncher.ui.theme.EmeraldBorder
-import com.personal.vaultlauncher.ui.theme.IndigoAccent
 import com.personal.vaultlauncher.ui.theme.TextMuted
 import com.personal.vaultlauncher.ui.theme.TextPrimary
 import com.personal.vaultlauncher.ui.theme.TextSecondary
+import com.personal.vaultlauncher.ui.theme.TitaniumBlue
+import com.personal.vaultlauncher.ui.theme.TitaniumGlowMid
+import com.personal.vaultlauncher.ui.theme.TitaniumGlowTop
 import com.personal.vaultlauncher.ui.theme.VaultBackground
 import com.personal.vaultlauncher.ui.theme.VaultBorder
+import com.personal.vaultlauncher.ui.theme.VaultDockGlass
 import com.personal.vaultlauncher.ui.theme.VaultSurface
 import com.personal.vaultlauncher.ui.theme.VaultSurfaceElevated
 import kotlinx.coroutines.delay
@@ -103,7 +106,7 @@ fun HomeScreen(
     }
 
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
-    val dateFormatter = remember { SimpleDateFormat("EEEE, MMM d", Locale.getDefault()) }
+    val dateFormatter = remember { SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()) }
     val formattedTime = remember(currentTimeMillis) { timeFormatter.format(Date(currentTimeMillis)) }
     val formattedDate = remember(currentTimeMillis) { dateFormatter.format(Date(currentTimeMillis)) }
 
@@ -120,104 +123,66 @@ fun HomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(VaultBackground)
-    ) {
-        // Subtle ambient top glow matching the dark Material 3 aesthetic
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(240.dp)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            IndigoAccent.copy(alpha = 0.14f),
-                            Color.Transparent
-                        )
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        TitaniumGlowTop.copy(alpha = 0.45f),
+                        TitaniumGlowMid.copy(alpha = 0.35f),
+                        VaultBackground
                     )
                 )
-        )
-
+            )
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
+                .navigationBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top Section: Live Digital Clock & Date (Long-press triggers Hidden Vault)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 18.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Column(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .combinedClickable(
-                            onClick = {},
-                            onLongClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onTriggerVault()
-                            }
-                        )
-                        .padding(end = 12.dp, bottom = 4.dp)
-                ) {
-                    Text(
-                        text = formattedTime,
-                        style = MaterialTheme.typography.displayLarge
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = formattedDate,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = TextSecondary
-                        )
-                    )
-                }
+            Spacer(modifier = Modifier.height(6.dp))
 
-                // Subtle lock icon button for quick access alongside long-press & ##00
-                IconButton(
-                    onClick = onTriggerVault,
-                    modifier = Modifier
-                        .padding(top = 6.dp)
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Lock,
-                        contentDescription = "Open Hidden Vault",
-                        tint = TextMuted.copy(alpha = 0.7f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            // Middle Section: Rounded Search Bar
-            LauncherSearchBar(
-                query = searchQuery,
-                placeholder = "Search apps...",
-                accentColor = IndigoAccent,
-                onQueryChange = { newValue ->
-                    if (newValue.trim() == SECRET_VAULT_CODE) {
-                        searchQuery = ""
-                        onTriggerVault()
-                    } else {
-                        searchQuery = newValue
-                    }
-                },
-                modifier = Modifier.padding(horizontal = 20.dp)
+            // iPhone 15 Pro Dynamic Island Pill (Tap or Long-press to unlock Vault)
+            DynamicIslandPill(
+                isVaultUnlocked = false,
+                onClick = onTriggerVault
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            // iOS Lock/Home Clock Header (Long-press triggers Hidden Vault)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 14.dp, bottom = 12.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onTriggerVault()
+                        }
+                    )
+                    .padding(vertical = 4.dp)
+            ) {
+                Text(
+                    text = formattedDate,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextSecondary.copy(alpha = 0.9f)
+                    )
+                )
+                Text(
+                    text = formattedTime,
+                    style = MaterialTheme.typography.displayLarge
+                )
+            }
 
             if (!isDefaultLauncher) {
                 Surface(
                     onClick = onOpenDefaultHomeSettings,
-                    shape = RoundedCornerShape(14.dp),
-                    color = VaultSurface.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(18.dp),
+                    color = VaultSurface,
                     border = BorderStroke(1.dp, EmeraldBorder),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -233,23 +198,23 @@ fun HomeScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Set Vault Launcher as Default Home",
+                                text = "Set as Default Home App",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = TextPrimary,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             )
                             Text(
-                                text = "Required so hidden apps stay hidden when pressing Home",
+                                text = "Required so hidden apps stay hidden on Home press",
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    color = TextSecondary,
+                                    color = TextMuted,
                                     fontSize = 10.sp
                                 )
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Set Now",
+                            text = "Enable",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = EmeraldAccent,
                                 fontWeight = FontWeight.Bold
@@ -259,7 +224,25 @@ fun HomeScreen(
                 }
             }
 
-            // Grid Section: 4-column grid of non-hidden installed apps
+            // iOS Spotlight Search Pill (Type ##00 to unlock Hidden Vault)
+            LauncherSearchBar(
+                query = searchQuery,
+                placeholder = "Search",
+                accentColor = TitaniumBlue,
+                onQueryChange = { newValue ->
+                    if (newValue.trim() == SECRET_VAULT_CODE) {
+                        searchQuery = ""
+                        onTriggerVault()
+                    } else {
+                        searchQuery = newValue
+                    }
+                },
+                modifier = Modifier.padding(horizontal = 22.dp)
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 4-Column iOS App Icon Grid
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -281,7 +264,7 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = if (searchQuery.isBlank()) "No apps available" else "No matching apps found",
+                            text = if (searchQuery.isBlank()) "No apps available" else "No Results",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextMuted
                         )
@@ -289,9 +272,9 @@ fun HomeScreen(
                 } else {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(4),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(
@@ -307,37 +290,93 @@ fun HomeScreen(
                 }
             }
 
-            // Bottom Section: Subtle Translucent Dock
+            // iPhone 15 Pro Frosted Glass Bottom Dock
             if (dockApps.isNotEmpty()) {
                 Surface(
-                    shape = RoundedCornerShape(28.dp),
-                    color = VaultSurface.copy(alpha = 0.78f),
+                    shape = RoundedCornerShape(32.dp),
+                    color = VaultDockGlass,
                     border = BorderStroke(1.dp, VaultBorder),
-                    tonalElevation = 6.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 6.dp, bottom = 8.dp)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         dockApps.forEach { app ->
                             AppIconSquircle(
                                 app = app,
-                                size = 50.dp,
-                                borderColor = VaultBorder,
+                                size = 54.dp,
+                                borderColor = Color(0x28FFFFFF),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(percent = 23))
                                     .clickable { onLaunchApp(app) }
                             )
                         }
                     }
                 }
             }
+
+            // iOS Home Indicator Bar
+            Box(
+                modifier = Modifier
+                    .padding(bottom = 6.dp, top = 2.dp)
+                    .width(134.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.35f))
+            )
+        }
+    }
+}
+
+@Composable
+internal fun DynamicIslandPill(
+    isVaultUnlocked: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = Color.Black,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isVaultUnlocked) EmeraldBorder else Color(0x26FFFFFF)
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = if (isVaultUnlocked) Icons.Rounded.Face else Icons.Rounded.Lock,
+                contentDescription = "Vault Status",
+                tint = if (isVaultUnlocked) EmeraldAccent else TextMuted,
+                modifier = Modifier.size(13.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = if (isVaultUnlocked) "Vault Unlocked" else "iPhone 15 Pro",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.sp,
+                    color = if (isVaultUnlocked) EmeraldAccent else TextSecondary,
+                    fontWeight = FontWeight.Medium
+                )
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            // Subtle front-camera lens dot inside Dynamic Island
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF121826))
+            )
         }
     }
 }
@@ -351,27 +390,27 @@ internal fun LauncherSearchBar(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = VaultSurface.copy(alpha = 0.9f),
+        shape = RoundedCornerShape(50),
+        color = VaultDockGlass,
         border = BorderStroke(
             width = 1.dp,
-            color = if (query.isNotEmpty()) accentColor.copy(alpha = 0.55f) else VaultBorder
+            color = if (query.isNotEmpty()) accentColor.copy(alpha = 0.65f) else VaultBorder
         ),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = Icons.Rounded.Search,
                 contentDescription = "Search",
                 tint = TextSecondary,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(17.dp)
             )
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Box(modifier = Modifier.weight(1f)) {
                 if (query.isEmpty()) {
                     Text(
@@ -419,18 +458,20 @@ internal fun AppGridItem(
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 4.dp, horizontal = 2.dp)
+            .padding(vertical = 3.dp, horizontal = 2.dp)
     ) {
         AppIconSquircle(
             app = app,
-            size = 56.dp,
-            borderColor = if (isVaultItem) EmeraldBorder else VaultBorder
+            size = 58.dp,
+            borderColor = if (isVaultItem) EmeraldBorder else Color(0x22FFFFFF)
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = app.name,
             style = MaterialTheme.typography.labelSmall.copy(
-                color = if (isVaultItem) TextPrimary else TextSecondary
+                fontSize = 11.5.sp,
+                color = TextPrimary.copy(alpha = 0.92f),
+                fontWeight = FontWeight.Medium
             ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -448,9 +489,9 @@ internal fun AppIconSquircle(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(percent = 26),
+        shape = RoundedCornerShape(percent = 23),
         color = VaultSurfaceElevated,
-        border = BorderStroke(1.dp, borderColor),
+        border = BorderStroke(0.75.dp, borderColor),
         modifier = modifier.size(size)
     ) {
         if (app.icon != null) {

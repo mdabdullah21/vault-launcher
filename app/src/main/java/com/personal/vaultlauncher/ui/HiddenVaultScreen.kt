@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Tune
@@ -87,8 +89,16 @@ fun HiddenVaultScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
+                .navigationBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Spacer(modifier = Modifier.height(6.dp))
+
+            DynamicIslandPill(
+                isVaultUnlocked = true,
+                onClick = onLockVault
+            )
+
             // Top Bar with Emerald Security Badge + Manage Apps & Lock Vault actions
             Row(
                 modifier = Modifier
@@ -295,6 +305,16 @@ fun HiddenVaultScreen(
                     }
                 }
             }
+
+            // iOS Home Indicator Bar
+            Box(
+                modifier = Modifier
+                    .padding(bottom = 6.dp, top = 4.dp)
+                    .width(134.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.35f))
+            )
         }
     }
 }
