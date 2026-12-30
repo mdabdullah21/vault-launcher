@@ -7,7 +7,11 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -20,6 +24,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,11 +60,13 @@ import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
@@ -77,19 +84,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
@@ -140,6 +154,7 @@ fun HomeScreen(
     onAddToHome: (AppInfo) -> Unit,
     onRemoveFromHome: (AppInfo) -> Unit,
     onMoveHomeApp: (AppInfo, Int) -> Unit,
+    onReorderHomeApps: (String, String) -> Unit,
     onPinToDock: (AppInfo) -> Unit,
     onRemoveFromDock: (AppInfo) -> Unit,
     onUninstallApp: (AppInfo) -> Unit,
@@ -147,6 +162,11 @@ fun HomeScreen(
     onTriggerVault: () -> Unit
 ) {
     var isAppDrawerOpen by remember { mutableStateOf(false) }
+    var isEditMode by remember { mutableStateOf(false) }
+    var draggingPackage by remember { mutableStateOf<String?>(null) }
+    var pointerRootOffset by remember { mutableStateOf<Offset?>(null) }
+    val itemBounds = remember { mutableStateMapOf<String, Rect>() }
+
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(AppCategory.ALL) }
     var selectedAppForMenu by remember { mutableStateOf<AppInfo?>(null) }
@@ -157,10 +177,17 @@ fun HomeScreen(
     val haptics = LocalHapticFeedback.current
 
     BackHandler(enabled = true) {
-        if (isAppDrawerOpen) {
-            isAppDrawerOpen = false
-            searchQuery = ""
-            selectedCategory = AppCategory.ALL
+        when {
+            isAppDrawerOpen -> {
+                isAppDrawerOpen = false
+                searchQuery = ""
+                selectedCategory = AppCategory.ALL
+            }
+            isEditMode -> {
+                isEditMode = false
+                draggingPackage = null
+                pointerRootOffset = null
+            }
         }
     }
 
@@ -235,9 +262,9 @@ fun HomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .then(backgroundModifier)
-            // Swipe up -> App Library | Swipe down -> Expand Notification Shade
-            .pointerInput(isAppDrawerOpen) {
-                if (!isAppDrawerOpen) {
+            // Swipe up -> App Library | Swipe down -> Expand Notification Shade (disabled during icon drag)
+            .pointerInput(isAppDrawerOpen, isEditMode, draggingPackage) {
+                if (!isAppDrawerOpen && !isEditMode && draggingPackage == null) {
                     var totalVerticalDrag = 0f
                     detectVerticalDragGestures(
                         onDragStart = { totalVerticalDrag = 0f },
@@ -264,11 +291,36 @@ fun HomeScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Clean iOS Clock, Date & Battery (Long-press triggers Vault if enabled)
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 24.dp, bottom = 12.dp)
+            Box(modifier = Modifier.fillMaxWidth()) {
+                if (isEditMode) {
+                    Surface(
+                        onClick = {
+                            isEditMode = false
+                            draggingPackage = null
+                            pointerRootOffset = null
+                        },
+                        shape = RoundedCornerShape(50),
+                        color = TitaniumBlue,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 14.dp, end = 20.dp)
+                    ) {
+                        Text(
+                            text = "Done",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 24.dp, bottom = 12.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .combinedClickable(
                         onClick = {},
@@ -324,6 +376,7 @@ fun HomeScreen(
                     style = MaterialTheme.typography.displayLarge
                 )
             }
+            }
 
             if (!isDefaultLauncher) {
                 Surface(
@@ -371,15 +424,33 @@ fun HomeScreen(
                 }
             }
 
-            // Paged Home Screen Grid (Long-press empty area opens Launcher Settings)
+            // Paged Home Screen Grid (Supports iPhone-style Drag & Drop in Edit Mode)
+            val jiggleTransition = rememberInfiniteTransition(label = "JiggleTransition")
+            val jiggleAngle by jiggleTransition.animateFloat(
+                initialValue = -1.6f,
+                targetValue = 1.6f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 130),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "JiggleAngle"
+            )
+
             HorizontalPager(
                 state = pagerState,
                 beyondViewportPageCount = 1,
+                userScrollEnabled = draggingPackage == null,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .combinedClickable(
-                        onClick = {},
+                        onClick = {
+                            if (isEditMode) {
+                                isEditMode = false
+                                draggingPackage = null
+                                pointerRootOffset = null
+                            }
+                        },
                         onLongClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             onOpenSettings()
@@ -417,17 +488,104 @@ fun HomeScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     rowApps.forEach { app ->
-                                        Box(modifier = Modifier.weight(1f)) {
+                                        val isBeingDragged = draggingPackage == app.packageName
+                                        val currentBounds = itemBounds[app.packageName]
+                                        val dragTranslation = if (isBeingDragged && pointerRootOffset != null && currentBounds != null) {
+                                            pointerRootOffset!! - currentBounds.center
+                                        } else {
+                                            Offset.Zero
+                                        }
+
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .zIndex(if (isBeingDragged) 20f else 0f)
+                                                .onGloballyPositioned { coords ->
+                                                    itemBounds[app.packageName] = coords.boundsInRoot()
+                                                }
+                                                .graphicsLayer {
+                                                    translationX = dragTranslation.x
+                                                    translationY = dragTranslation.y
+                                                    if (isBeingDragged) {
+                                                        scaleX = 1.12f
+                                                        scaleY = 1.12f
+                                                        alpha = 0.92f
+                                                    } else if (isEditMode) {
+                                                        rotationZ = jiggleAngle
+                                                    }
+                                                }
+                                                .pointerInput(app.packageName, isEditMode) {
+                                                    if (isEditMode) {
+                                                        detectDragGestures(
+                                                            onDragStart = { localOffset ->
+                                                                val bounds = itemBounds[app.packageName]
+                                                                if (bounds != null) {
+                                                                    draggingPackage = app.packageName
+                                                                    pointerRootOffset = bounds.topLeft + localOffset
+                                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                }
+                                                            },
+                                                            onDrag = { change, dragAmount ->
+                                                                change.consume()
+                                                                val nextPos = (pointerRootOffset ?: Offset.Zero) + dragAmount
+                                                                pointerRootOffset = nextPos
+                                                                val targetPkg = pageApps
+                                                                    .firstOrNull { candidate ->
+                                                                        candidate.packageName != app.packageName &&
+                                                                            itemBounds[candidate.packageName]?.contains(nextPos) == true
+                                                                    }?.packageName
+                                                                if (targetPkg != null) {
+                                                                    onReorderHomeApps(app.packageName, targetPkg)
+                                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                }
+                                                            },
+                                                            onDragEnd = {
+                                                                draggingPackage = null
+                                                                pointerRootOffset = null
+                                                            },
+                                                            onDragCancel = {
+                                                                draggingPackage = null
+                                                                pointerRootOffset = null
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                        ) {
                                             AppGridItem(
                                                 app = app,
                                                 cornerPercent = settings.iconShape.cornerPercent,
                                                 showLabel = settings.showAppLabels,
-                                                onClick = { onLaunchApp(app) },
+                                                onClick = {
+                                                    if (!isEditMode) onLaunchApp(app)
+                                                },
                                                 onLongClick = {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    selectedAppForMenu = app
+                                                    if (!isEditMode) {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        selectedAppForMenu = app
+                                                    }
                                                 }
                                             )
+
+                                            if (isEditMode && !isBeingDragged) {
+                                                Surface(
+                                                    onClick = { onRemoveFromHome(app) },
+                                                    shape = CircleShape,
+                                                    color = Color(0xFFE5E7EB),
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopStart)
+                                                        .padding(start = 2.dp)
+                                                        .size(20.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Remove,
+                                                            contentDescription = "Remove from Home",
+                                                            tint = Color.Black,
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                     repeat(settings.gridColumns - rowApps.size) {
@@ -630,6 +788,11 @@ fun HomeScreen(
                 onToggleHome = {
                     if (isOnHome) onRemoveFromHome(app) else onAddToHome(app)
                     selectedAppForMenu = null
+                },
+                onEditHomeScreen = {
+                    selectedAppForMenu = null
+                    isAppDrawerOpen = false
+                    isEditMode = true
                 },
                 onToggleDock = {
                     if (isOnDock) onRemoveFromDock(app) else onPinToDock(app)
@@ -1092,6 +1255,7 @@ private fun AppContextActionDialog(
     onMoveEarlier: () -> Unit,
     onMoveLater: () -> Unit,
     onToggleHome: () -> Unit,
+    onEditHomeScreen: () -> Unit,
     onToggleDock: () -> Unit,
     onAppInfo: () -> Unit,
     onUninstall: () -> Unit
@@ -1197,6 +1361,16 @@ private fun AppContextActionDialog(
                 }
 
                 HorizontalDivider(color = VaultBorder)
+
+                if (isOnHome) {
+                    ContextMenuRow(
+                        label = "Edit Home Screen (Drag & Drop)",
+                        icon = Icons.Rounded.DragIndicator,
+                        tint = TitaniumBlue,
+                        onClick = onEditHomeScreen
+                    )
+                    HorizontalDivider(color = VaultBorder)
+                }
 
                 ContextMenuRow(
                     label = if (isOnHome) "Remove from Home Screen" else "Add to Home Screen",

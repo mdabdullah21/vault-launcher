@@ -339,6 +339,16 @@ private fun VaultLauncherApp(
         }
     }
 
+    fun reorderHomeApps(fromPackage: String, toPackage: String) {
+        val current = (homePackageOrder ?: emptyList()).toMutableList()
+        val fromIndex = current.indexOf(fromPackage)
+        val toIndex = current.indexOf(toPackage)
+        if (fromIndex == -1 || toIndex == -1 || fromIndex == toIndex) return
+        val item = current.removeAt(fromIndex)
+        current.add(toIndex, item)
+        homePackageOrder = hiddenAppsManager.saveHomePackages(current)
+    }
+
     fun pinToDock(app: AppInfo) {
         val current = (dockPackageOrder ?: emptyList()).toMutableList()
         if (current.contains(app.packageName)) return
@@ -420,6 +430,7 @@ private fun VaultLauncherApp(
                             onAddToHome = ::addToHome,
                             onRemoveFromHome = ::removeFromHome,
                             onMoveHomeApp = ::moveHomeApp,
+                            onReorderHomeApps = ::reorderHomeApps,
                             onPinToDock = ::pinToDock,
                             onRemoveFromDock = ::removeFromDock,
                             onUninstallApp = ::uninstallApp,
