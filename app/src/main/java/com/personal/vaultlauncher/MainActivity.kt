@@ -105,6 +105,8 @@ private fun VaultLauncherApp(
     var currentScreen by remember { mutableStateOf(LauncherScreen.HOME) }
     var allApps by remember { mutableStateOf<List<AppInfo>>(emptyList()) }
     var hiddenPackages by remember { mutableStateOf(hiddenAppsManager.getHiddenApps()) }
+    var homePackageOrder by remember { mutableStateOf(hiddenAppsManager.getHomePackages()) }
+    var dockPackageOrder by remember { mutableStateOf(hiddenAppsManager.getDockPackages()) }
     var isDefaultHome by remember { mutableStateOf(isDefaultLauncher(activity)) }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -117,6 +119,21 @@ private fun VaultLauncherApp(
                 AppRepository.loadInstalledApps(activity.applicationContext)
             }
             allApps = loaded
+
+            if (loaded.isNotEmpty()) {
+                if (dockPackageOrder == null) {
+                    val defaultDock = selectDefaultDockPackages(loaded)
+                    dockPackageOrder = hiddenAppsManager.saveDockPackages(defaultDock)
+                }
+                if (homePackageOrder == null) {
+                    val dockSet = (dockPackageOrder ?: emptyList()).toSet()
+                    val defaultHome = loaded
+                        .filterNot { dockSet.contains(it.packageName) }
+                        .take(12)
+                        .map { it.packageName }
+                    homePackageOrder = hiddenAppsManager.saveHomePackages(defaultHome)
+                }
+            }
         }
     }
 
@@ -156,6 +173,18 @@ private fun VaultLauncherApp(
 
     val visibleApps = remember(allApps, hiddenPackages) {
         allApps.filterNot { hiddenPackages.contains(it.packageName) }
+    }
+
+    val visibleByPackage = remember(visibleApps) {
+        visibleApps.associateBy { it.packageName }
+    }
+
+    val dockApps = remember(visibleByPackage, dockPackageOrder) {
+        (dockPackageOrder ?: emptyList()).mapNotNull { visibleByPackage[it] }
+    }
+
+    val homeApps = remember(visibleByPackage, homePackageOrder) {
+        (homePackageOrder ?: emptyList()).mapNotNull { visibleByPackage[it] }
     }
 
     val hiddenApps = remember(allApps, hiddenPackages) {
@@ -221,6 +250,45 @@ private fun VaultLauncherApp(
         }
     }
 
+    fun addToHome(app: AppInfo) {
+        val current = homePackageOrder ?: emptyList()
+        if (!current.contains(app.packageName)) {
+            homePackageOrder = hiddenAppsManager.saveHomePackages(current + app.packageName)
+        }
+    }
+
+    fun removeFromHome(app: AppInfo) {
+        val current = homePackageOrder ?: emptyList()
+        homePackageOrder = hiddenAppsManager.saveHomePackages(current.filterNot { it == app.packageName })
+    }
+
+    fun moveHomeApp(app: AppInfo, delta: Int) {
+        val current = (homePackageOrder ?: emptyList()).toMutableList()
+        val index = current.indexOf(app.packageName)
+        if (index == -1) return
+        val targetIndex = (index + delta).coerceIn(0, current.lastIndex)
+        if (index != targetIndex) {
+            current.removeAt(index)
+            current.add(targetIndex, app.packageName)
+            homePackageOrder = hiddenAppsManager.saveHomePackages(current)
+        }
+    }
+
+    fun pinToDock(app: AppInfo) {
+        val current = (dockPackageOrder ?: emptyList()).toMutableList()
+        if (current.contains(app.packageName)) return
+        if (current.size >= HiddenAppsManager.MAX_DOCK_APPS) {
+            current.removeAt(current.lastIndex)
+        }
+        current.add(app.packageName)
+        dockPackageOrder = hiddenAppsManager.saveDockPackages(current)
+    }
+
+    fun removeFromDock(app: AppInfo) {
+        val current = dockPackageOrder ?: emptyList()
+        dockPackageOrder = hiddenAppsManager.saveDockPackages(current.filterNot { it == app.packageName })
+    }
+
     fun triggerVaultAuthentication() {
         BiometricHelper.authenticate(
             activity = activity,
@@ -256,20 +324,27 @@ private fun VaultLauncherApp(
             AnimatedContent(
                 targetState = currentScreen,
                 transitionSpec = {
-                    (fadeIn(animationSpec = tween(220)) + scaleIn(
-                        initialScale = 0.97f,
-                        animationSpec = tween(220)
-                    )) togetherWith fadeOut(animationSpec = tween(180))
+                    (fadeIn(animationSpec = tween(200)) + scaleIn(
+                        initialScale = 0.98f,
+                        animationSpec = tween(200)
+                    )) togetherWith fadeOut(animationSpec = tween(160))
                 },
                 label = "LauncherScreenTransition"
             ) { screen ->
                 when (screen) {
                     LauncherScreen.HOME -> {
                         HomeScreen(
-                            visibleApps = visibleApps,
+                            homeApps = homeApps,
+                            dockApps = dockApps,
+                            allVisibleApps = visibleApps,
                             isDefaultLauncher = isDefaultHome,
                             onOpenDefaultHomeSettings = ::openDefaultHomeSettings,
                             onLaunchApp = ::launchApp,
+                            onAddToHome = ::addToHome,
+                            onRemoveFromHome = ::removeFromHome,
+                            onMoveHomeApp = ::moveHomeApp,
+                            onPinToDock = ::pinToDock,
+                            onRemoveFromDock = ::removeFromDock,
                             onUninstallApp = ::uninstallApp,
                             onOpenAppInfo = ::openAppInfo,
                             onTriggerVault = ::triggerVaultAuthentication
@@ -297,6 +372,43 @@ private fun VaultLauncherApp(
             }
         }
     }
+}
+
+private fun selectDefaultDockPackages(apps: List<AppInfo>): List<String> {
+    if (apps.isEmpty()) return emptyList()
+
+    // Pick at most ONE app per category so Phone/Messages never duplicate
+    val categoryBuckets = listOf(
+        listOf("dialer", "phone"),
+        listOf("messaging", "messages", "mms"),
+        listOf("chrome", "browser"),
+        listOf("camera")
+    )
+
+    val picked = ArrayList<String>(4)
+    val used = HashSet<String>()
+
+    for (keywords in categoryBuckets) {
+        val match = apps.firstOrNull { app ->
+            !used.contains(app.packageName) &&
+                keywords.any { kw ->
+                    app.packageName.contains(kw, ignoreCase = true) ||
+                        app.name.contains(kw, ignoreCase = true)
+                }
+        }
+        if (match != null && used.add(match.packageName)) {
+            picked.add(match.packageName)
+        }
+    }
+
+    for (app in apps) {
+        if (picked.size >= 4) break
+        if (used.add(app.packageName)) {
+            picked.add(app.packageName)
+        }
+    }
+
+    return picked
 }
 
 private fun isDefaultLauncher(context: Context): Boolean {
