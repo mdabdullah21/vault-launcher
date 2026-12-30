@@ -1,5 +1,10 @@
 package com.personal.vaultlauncher.ui
 
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -30,10 +35,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -44,6 +51,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.BatteryStd
+import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Face
@@ -54,6 +63,9 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +75,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +90,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -86,7 +100,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.personal.vaultlauncher.data.AppCategory
 import com.personal.vaultlauncher.data.AppInfo
+import com.personal.vaultlauncher.data.LauncherSettings
+import com.personal.vaultlauncher.data.ThemeMode
 import com.personal.vaultlauncher.ui.theme.EmeraldAccent
 import com.personal.vaultlauncher.ui.theme.EmeraldBorder
 import com.personal.vaultlauncher.ui.theme.TextMuted
@@ -100,13 +117,13 @@ import com.personal.vaultlauncher.ui.theme.VaultBorder
 import com.personal.vaultlauncher.ui.theme.VaultDockGlass
 import com.personal.vaultlauncher.ui.theme.VaultSurface
 import com.personal.vaultlauncher.ui.theme.VaultSurfaceElevated
+import com.personal.vaultlauncher.utils.MathEvaluator
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 private const val SECRET_VAULT_CODE = "##00"
-private const val HOME_PAGE_SIZE = 12 // 4 columns x 3 rows per iPhone Home page
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -114,8 +131,11 @@ fun HomeScreen(
     homeApps: List<AppInfo>,
     dockApps: List<AppInfo>,
     allVisibleApps: List<AppInfo>,
+    settings: LauncherSettings,
     isDefaultLauncher: Boolean,
     onOpenDefaultHomeSettings: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onDismissOnboarding: () -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
     onAddToHome: (AppInfo) -> Unit,
     onRemoveFromHome: (AppInfo) -> Unit,
@@ -128,22 +148,27 @@ fun HomeScreen(
 ) {
     var isAppDrawerOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf(AppCategory.ALL) }
     var selectedAppForMenu by remember { mutableStateOf<AppInfo?>(null) }
     var currentTimeMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var batteryPercent by remember { mutableIntStateOf(-1) }
+
+    val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
 
-    // If App Drawer is open, Back closes it; otherwise Back is disabled like a real Home Screen.
     BackHandler(enabled = true) {
         if (isAppDrawerOpen) {
             isAppDrawerOpen = false
             searchQuery = ""
+            selectedCategory = AppCategory.ALL
         }
     }
 
     LaunchedEffect(Unit) {
         while (true) {
             currentTimeMillis = System.currentTimeMillis()
-            delay(1_000L)
+            batteryPercent = readBatteryPercentage(context)
+            delay(15_000L)
         }
     }
 
@@ -160,32 +185,57 @@ fun HomeScreen(
         dockApps.map { it.packageName }.toSet()
     }
 
-    val pages = remember(homeApps) {
+    val pageSize = settings.gridColumns * 3
+    val pages = remember(homeApps, pageSize) {
         if (homeApps.isEmpty()) listOf(emptyList())
-        else homeApps.chunked(HOME_PAGE_SIZE)
+        else homeApps.chunked(pageSize)
     }
 
     val pagerState = rememberPagerState(pageCount = { pages.size })
 
-    val filteredDrawerApps = remember(allVisibleApps, searchQuery) {
+    val availableCategories = remember(allVisibleApps) {
+        val present = allVisibleApps.map { it.category }.toSet()
+        listOf(AppCategory.ALL) + AppCategory.entries.filter { it != AppCategory.ALL && present.contains(it) }
+    }
+
+    val filteredDrawerApps = remember(allVisibleApps, searchQuery, selectedCategory) {
         val q = searchQuery.trim()
-        if (q.isEmpty()) allVisibleApps
-        else allVisibleApps.filter { it.name.contains(q, ignoreCase = true) }
+        allVisibleApps.filter { app ->
+            val matchesCategory = selectedCategory == AppCategory.ALL || app.category == selectedCategory
+            val matchesQuery = q.isEmpty() || app.name.contains(q, ignoreCase = true)
+            matchesCategory && matchesQuery
+        }
+    }
+
+    val mathResult = remember(searchQuery) {
+        MathEvaluator.evaluateOrNull(searchQuery)
+    }
+
+    val backgroundModifier = when (settings.themeMode) {
+        ThemeMode.WALLPAPER, ThemeMode.MATERIAL_YOU -> {
+            Modifier.background(Color.Black.copy(alpha = settings.wallpaperDimAlpha))
+        }
+        ThemeMode.OLED_BLACK -> {
+            Modifier.background(Color.Black)
+        }
+        ThemeMode.TITANIUM -> {
+            Modifier.background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        TitaniumGlowTop.copy(alpha = 0.55f),
+                        TitaniumGlowMid.copy(alpha = 0.42f),
+                        VaultBackground
+                    )
+                )
+            )
+        }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        TitaniumGlowTop.copy(alpha = 0.48f),
-                        TitaniumGlowMid.copy(alpha = 0.36f),
-                        VaultBackground
-                    )
-                )
-            )
-            // Smooth upward swipe anywhere on the Home Screen opens App Library
+            .then(backgroundModifier)
+            // Swipe up -> App Library | Swipe down -> Expand Notification Shade
             .pointerInput(isAppDrawerOpen) {
                 if (!isAppDrawerOpen) {
                     var totalVerticalDrag = 0f
@@ -196,13 +246,16 @@ fun HomeScreen(
                             if (totalVerticalDrag < -45f) {
                                 isAppDrawerOpen = true
                                 totalVerticalDrag = 0f
+                            } else if (totalVerticalDrag > 65f) {
+                                expandNotificationShade(context)
+                                totalVerticalDrag = 0f
                             }
                         }
                     )
                 }
             }
     ) {
-        // ==================== LAYER 1: STEALTH IPHONE HOME PAGES ====================
+        // ==================== LAYER 1: IPHONE HOME PAGES ====================
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -210,7 +263,7 @@ fun HomeScreen(
                 .navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Clean iOS Clock & Date (Stealth Vault Trigger on Long-Press — zero lock icon!)
+            // Clean iOS Clock, Date & Battery (Long-press triggers Vault if enabled)
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
@@ -220,20 +273,52 @@ fun HomeScreen(
                     .combinedClickable(
                         onClick = {},
                         onLongClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onTriggerVault()
+                            if (settings.vaultEnabled) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onTriggerVault()
+                            } else {
+                                onOpenSettings()
+                            }
                         }
                     )
                     .padding(vertical = 4.dp)
             ) {
-                Text(
-                    text = formattedDate,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = TextSecondary.copy(alpha = 0.9f)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = formattedDate,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = TextSecondary.copy(alpha = 0.92f)
+                        )
                     )
-                )
+                    if (batteryPercent in 0..100) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "•",
+                            color = TextMuted,
+                            fontSize = 12.sp
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.BatteryStd,
+                            contentDescription = "Battery",
+                            tint = if (batteryPercent <= 20) Color(0xFFFB7185) else EmeraldAccent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Text(
+                            text = "$batteryPercent%",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 12.sp,
+                                color = TextSecondary
+                            )
+                        )
+                    }
+                }
                 Text(
                     text = formattedTime,
                     style = MaterialTheme.typography.displayLarge
@@ -267,7 +352,7 @@ fun HomeScreen(
                                 )
                             )
                             Text(
-                                text = "Required so hidden apps stay hidden on Home press",
+                                text = "Tap Enable to use as your daily Home Screen",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = TextMuted,
                                     fontSize = 10.sp
@@ -286,13 +371,20 @@ fun HomeScreen(
                 }
             }
 
-            // Paged iPhone Home Screen Grid (Swipe Left / Right between pages)
+            // Paged Home Screen Grid (Long-press empty area opens Launcher Settings)
             HorizontalPager(
                 state = pagerState,
                 beyondViewportPageCount = 1,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onOpenSettings()
+                        }
+                    )
             ) { pageIndex ->
                 val pageApps = pages.getOrElse(pageIndex) { emptyList() }
                 if (pageApps.isEmpty() && homeApps.isEmpty()) {
@@ -312,22 +404,24 @@ fun HomeScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 18.dp, vertical = 8.dp)
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
                     ) {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(20.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            val rows = pageApps.chunked(4)
+                            val rows = pageApps.chunked(settings.gridColumns)
                             rows.forEach { rowApps ->
                                 Row(
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     rowApps.forEach { app ->
                                         Box(modifier = Modifier.weight(1f)) {
                                             AppGridItem(
                                                 app = app,
+                                                cornerPercent = settings.iconShape.cornerPercent,
+                                                showLabel = settings.showAppLabels,
                                                 onClick = { onLaunchApp(app) },
                                                 onLongClick = {
                                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -336,7 +430,7 @@ fun HomeScreen(
                                             )
                                         }
                                     }
-                                    repeat(4 - rowApps.size) {
+                                    repeat(settings.gridColumns - rowApps.size) {
                                         Spacer(modifier = Modifier.weight(1f))
                                     }
                                 }
@@ -346,7 +440,7 @@ fun HomeScreen(
                 }
             }
 
-            // iOS Page Indicator Dots
+            // Page Indicator Dots
             if (pages.size > 1) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -368,7 +462,7 @@ fun HomeScreen(
                 }
             }
 
-            // iOS Search / Swipe-up Pill above the Dock
+            // Search / Swipe-up Pill above the Dock
             Surface(
                 onClick = { isAppDrawerOpen = true },
                 shape = RoundedCornerShape(50),
@@ -405,7 +499,7 @@ fun HomeScreen(
                 }
             }
 
-            // iPhone 15 Pro Frosted Glass Bottom Dock
+            // Frosted Glass Bottom Dock
             if (dockApps.isNotEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(32.dp),
@@ -427,9 +521,10 @@ fun HomeScreen(
                             AppIconSquircle(
                                 app = app,
                                 size = 54.dp,
+                                cornerPercent = settings.iconShape.cornerPercent,
                                 borderColor = Color(0x28FFFFFF),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(percent = 23))
+                                    .clip(RoundedCornerShape(percent = settings.iconShape.cornerPercent))
                                     .combinedClickable(
                                         onClick = { onLaunchApp(app) },
                                         onLongClick = {
@@ -443,7 +538,7 @@ fun HomeScreen(
                 }
             }
 
-            // iOS Home Indicator Bar
+            // Home Indicator Bar
             Box(
                 modifier = Modifier
                     .padding(bottom = 6.dp, top = 2.dp)
@@ -471,19 +566,31 @@ fun HomeScreen(
         ) {
             AppDrawerOverlay(
                 apps = filteredDrawerApps,
+                categories = availableCategories,
+                selectedCategory = selectedCategory,
+                onSelectCategory = { selectedCategory = it },
                 searchQuery = searchQuery,
+                mathResult = mathResult,
+                iconCornerPercent = settings.iconShape.cornerPercent,
                 onSearchQueryChange = { newValue ->
-                    if (newValue.trim() == SECRET_VAULT_CODE) {
+                    if (settings.vaultEnabled && newValue.trim() == SECRET_VAULT_CODE) {
                         searchQuery = ""
+                        selectedCategory = AppCategory.ALL
                         isAppDrawerOpen = false
                         onTriggerVault()
                     } else {
                         searchQuery = newValue
                     }
                 },
+                onOpenSettings = {
+                    isAppDrawerOpen = false
+                    searchQuery = ""
+                    onOpenSettings()
+                },
                 onLaunchApp = { app ->
                     isAppDrawerOpen = false
                     searchQuery = ""
+                    selectedCategory = AppCategory.ALL
                     onLaunchApp(app)
                 },
                 onLongPressApp = { app ->
@@ -493,11 +600,12 @@ fun HomeScreen(
                 onClose = {
                     isAppDrawerOpen = false
                     searchQuery = ""
+                    selectedCategory = AppCategory.ALL
                 }
             )
         }
 
-        // ==================== LAYER 3: IPHONE APP QUICK ACTIONS MENU ====================
+        // ==================== LAYER 3: APP QUICK ACTIONS MENU ====================
         selectedAppForMenu?.let { app ->
             val isOnHome = homePackageSet.contains(app.packageName)
             val isOnDock = dockPackageSet.contains(app.packageName)
@@ -505,6 +613,7 @@ fun HomeScreen(
 
             AppContextActionDialog(
                 app = app,
+                iconCornerPercent = settings.iconShape.cornerPercent,
                 isOnHome = isOnHome,
                 isOnDock = isOnDock,
                 canMoveEarlier = isOnHome && homeIndex > 0,
@@ -536,14 +645,25 @@ fun HomeScreen(
                 }
             )
         }
+
+        // ==================== LAYER 4: FIRST-LAUNCH ONBOARDING ====================
+        if (!settings.hasSeenOnboarding) {
+            OnboardingDialog(onDismiss = onDismissOnboarding)
+        }
     }
 }
 
 @Composable
 private fun AppDrawerOverlay(
     apps: List<AppInfo>,
+    categories: List<AppCategory>,
+    selectedCategory: AppCategory,
+    onSelectCategory: (AppCategory) -> Unit,
     searchQuery: String,
+    mathResult: String?,
+    iconCornerPercent: Int,
     onSearchQueryChange: (String) -> Unit,
+    onOpenSettings: () -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
     onLongPressApp: (AppInfo) -> Unit,
     onClose: () -> Unit
@@ -599,34 +719,113 @@ private fun AppDrawerOverlay(
                         text = "App Library",
                         style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp)
                     )
-                    Surface(
-                        onClick = onClose,
-                        shape = CircleShape,
-                        color = VaultDockGlass,
-                        border = BorderStroke(1.dp, VaultBorder)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Close App Library",
-                            tint = TextSecondary,
-                            modifier = Modifier
-                                .padding(6.dp)
-                                .size(16.dp)
-                        )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            onClick = onOpenSettings,
+                            shape = CircleShape,
+                            color = VaultDockGlass,
+                            border = BorderStroke(1.dp, VaultBorder)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = "Launcher Settings",
+                                tint = TextSecondary,
+                                modifier = Modifier
+                                    .padding(7.dp)
+                                    .size(16.dp)
+                            )
+                        }
+                        Surface(
+                            onClick = onClose,
+                            shape = CircleShape,
+                            color = VaultDockGlass,
+                            border = BorderStroke(1.dp, VaultBorder)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close App Library",
+                                tint = TextSecondary,
+                                modifier = Modifier
+                                    .padding(7.dp)
+                                    .size(16.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            // Spotlight Search Bar inside App Library (supports ##00 Vault trigger)
+            // Spotlight Search Bar (Quick Math + App Search + ##00 Vault Trigger)
             LauncherSearchBar(
                 query = searchQuery,
-                placeholder = "Search apps...",
+                placeholder = "Search apps or calculate (e.g. 25*4)...",
                 accentColor = TitaniumBlue,
                 onQueryChange = onSearchQueryChange,
                 modifier = Modifier.padding(horizontal = 20.dp)
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
+            // Instant Math Result Card
+            if (mathResult != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = VaultSurfaceElevated,
+                    border = BorderStroke(1.dp, TitaniumBlue.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Calculate,
+                                contentDescription = null,
+                                tint = TitaniumBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = searchQuery.trim(),
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
+                            )
+                        }
+                        Text(
+                            text = "= $mathResult",
+                            style = MaterialTheme.typography.titleMedium.copy(color = TitaniumBlue)
+                        )
+                    }
+                }
+            }
+
+            // Category Filter Chips
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(categories) { category ->
+                    val selected = category == selectedCategory
+                    Surface(
+                        onClick = { onSelectCategory(category) },
+                        shape = RoundedCornerShape(50),
+                        color = if (selected) TitaniumBlue else VaultDockGlass,
+                        border = BorderStroke(1.dp, if (selected) TitaniumBlue else VaultBorder)
+                    ) {
+                        Text(
+                            text = category.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = if (selected) Color.White else TextSecondary,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+            }
 
             if (apps.isEmpty()) {
                 Column(
@@ -654,7 +853,7 @@ private fun AppDrawerOverlay(
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(4),
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier
@@ -667,6 +866,8 @@ private fun AppDrawerOverlay(
                     ) { app ->
                         AppGridItem(
                             app = app,
+                            cornerPercent = iconCornerPercent,
+                            showLabel = true,
                             onClick = { onLaunchApp(app) },
                             onLongClick = { onLongPressApp(app) }
                         )
@@ -674,7 +875,7 @@ private fun AppDrawerOverlay(
                 }
             }
 
-            // iOS Home Indicator Bar (tap to close)
+            // Home Indicator Bar (tap to close)
             Box(
                 modifier = Modifier
                     .padding(bottom = 6.dp, top = 4.dp)
@@ -795,6 +996,8 @@ internal fun LauncherSearchBar(
 @Composable
 internal fun AppGridItem(
     app: AppInfo,
+    cornerPercent: Int = 23,
+    showLabel: Boolean = true,
     isVaultItem: Boolean = false,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
@@ -818,22 +1021,25 @@ internal fun AppGridItem(
     ) {
         AppIconSquircle(
             app = app,
-            size = 58.dp,
+            size = 56.dp,
+            cornerPercent = cornerPercent,
             borderColor = if (isVaultItem) EmeraldBorder else Color(0x22FFFFFF)
         )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = app.name,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 11.5.sp,
-                color = TextPrimary.copy(alpha = 0.92f),
-                fontWeight = FontWeight.Medium
-            ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth()
-        )
+        if (showLabel) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = app.name,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.5.sp,
+                    color = TextPrimary.copy(alpha = 0.92f),
+                    fontWeight = FontWeight.Medium
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 }
 
@@ -841,11 +1047,12 @@ internal fun AppGridItem(
 internal fun AppIconSquircle(
     app: AppInfo,
     size: Dp,
+    cornerPercent: Int = 23,
     borderColor: Color,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(percent = 23),
+        shape = RoundedCornerShape(percent = cornerPercent),
         color = VaultSurfaceElevated,
         border = BorderStroke(0.75.dp, borderColor),
         modifier = modifier.size(size)
@@ -876,6 +1083,7 @@ internal fun AppIconSquircle(
 @Composable
 private fun AppContextActionDialog(
     app: AppInfo,
+    iconCornerPercent: Int,
     isOnHome: Boolean,
     isOnDock: Boolean,
     canMoveEarlier: Boolean,
@@ -905,6 +1113,7 @@ private fun AppContextActionDialog(
                     AppIconSquircle(
                         app = app,
                         size = 44.dp,
+                        cornerPercent = iconCornerPercent,
                         borderColor = VaultBorder
                     )
                     Spacer(modifier = Modifier.width(12.dp))
@@ -1055,5 +1264,95 @@ private fun ContextMenuRow(
             tint = tint,
             modifier = Modifier.size(20.dp)
         )
+    }
+}
+
+@Composable
+private fun OnboardingDialog(onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = Color(0xF71C2029),
+            border = BorderStroke(1.dp, VaultBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(22.dp)
+            ) {
+                Text(
+                    text = "Welcome to Vault Launcher",
+                    style = MaterialTheme.typography.titleLarge
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "A clean, fast, privacy-first daily Home Screen.",
+                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+
+                OnboardingTip("Swipe Up", "Open App Library, categories & quick math search")
+                OnboardingTip("Swipe Down", "Expand your system notification panel")
+                OnboardingTip("Long-Press App", "Reorder, remove from Home, pin to Dock, or uninstall")
+                OnboardingTip("Long-Press Wallpaper", "Open Launcher Settings (Themes, Grid, Backup)")
+
+                Spacer(modifier = Modifier.height(18.dp))
+                Button(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = TitaniumBlue,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Get Started",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnboardingTip(title: String, detail: String) {
+    Column(modifier = Modifier.padding(vertical = 5.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodySmall.copy(
+                color = TitaniumBlue,
+                fontWeight = FontWeight.SemiBold
+            )
+        )
+        Text(
+            text = detail,
+            style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary)
+        )
+    }
+}
+
+private fun readBatteryPercentage(context: Context): Int {
+    return try {
+        val batteryStatus = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = batteryStatus?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = batteryStatus?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        if (level >= 0 && scale > 0) (level * 100) / scale else -1
+    } catch (_: Throwable) {
+        -1
+    }
+}
+
+@SuppressLint("WrongConstant")
+private fun expandNotificationShade(context: Context) {
+    try {
+        val sbService = context.getSystemService("statusbar") ?: return
+        val statusBarManager = Class.forName("android.app.StatusBarManager")
+        val expandMethod = statusBarManager.getMethod("expandNotificationsPanel")
+        expandMethod.invoke(sbService)
+    } catch (_: Throwable) {
+        // Ignore on OEMs that restrict StatusBarManager reflection
     }
 }

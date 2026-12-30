@@ -1,20 +1,24 @@
 package com.personal.vaultlauncher.ui.theme
 
+import android.os.Build
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.personal.vaultlauncher.data.ThemeMode
 
 // iPhone 15 Pro Titanium / OLED Dark Palette
 val VaultBackground = Color(0xFF07090D)
-val VaultSurface = Color(0xCC1C2029)        // Frosted dark glass
+val VaultSurface = Color(0xCC1C2029)
 val VaultSurfaceElevated = Color(0xFF252A36)
-val VaultDockGlass = Color(0x66242936)      // Translucent iOS Dock glass
-val VaultBorder = Color(0x24FFFFFF)         // Crisp hairline glass border
+val VaultDockGlass = Color(0x66242936)
+val VaultBorder = Color(0x24FFFFFF)
 
 val TitaniumBlue = Color(0xFF3B82F6)
 val TitaniumGlowTop = Color(0xFF1E3A5F)
@@ -82,9 +86,26 @@ private val VaultTypography = Typography(
 )
 
 @Composable
-fun VaultLauncherTheme(content: @Composable () -> Unit) {
+fun VaultLauncherTheme(
+    themeMode: ThemeMode = ThemeMode.WALLPAPER,
+    content: @Composable () -> Unit
+) {
+    val context = LocalContext.current
+    val colorScheme = when {
+        themeMode == ThemeMode.MATERIAL_YOU && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            dynamicDarkColorScheme(context)
+        }
+        themeMode == ThemeMode.OLED_BLACK -> {
+            VaultDarkColorScheme.copy(
+                background = Color.Black,
+                surface = Color(0xFF111318)
+            )
+        }
+        else -> VaultDarkColorScheme
+    }
+
     MaterialTheme(
-        colorScheme = VaultDarkColorScheme,
+        colorScheme = colorScheme,
         typography = VaultTypography,
         content = content
     )

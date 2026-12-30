@@ -9,8 +9,10 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -43,9 +45,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.personal.vaultlauncher.data.AppInfo
 import com.personal.vaultlauncher.data.AppRepository
 import com.personal.vaultlauncher.data.HiddenAppsManager
+import com.personal.vaultlauncher.data.LauncherSettings
+import com.personal.vaultlauncher.data.ThemeMode
 import com.personal.vaultlauncher.ui.HiddenVaultScreen
 import com.personal.vaultlauncher.ui.HomeScreen
 import com.personal.vaultlauncher.ui.ManageHiddenAppsScreen
+import com.personal.vaultlauncher.ui.SettingsScreen
 import com.personal.vaultlauncher.ui.theme.TextPrimary
 import com.personal.vaultlauncher.ui.theme.VaultBackground
 import com.personal.vaultlauncher.ui.theme.VaultLauncherTheme
@@ -57,6 +62,7 @@ import kotlinx.coroutines.withContext
 
 private enum class LauncherScreen {
     HOME,
+    SETTINGS,
     VAULT,
     MANAGE_APPS
 }
@@ -77,10 +83,15 @@ class MainActivity : FragmentActivity() {
         hiddenAppsManager = HiddenAppsManager(applicationContext)
 
         setContent {
-            VaultLauncherTheme {
+            var settings by remember { mutableStateOf(hiddenAppsManager.getSettings()) }
+            VaultLauncherTheme(themeMode = settings.themeMode) {
                 VaultLauncherApp(
                     activity = this,
                     hiddenAppsManager = hiddenAppsManager,
+                    settings = settings,
+                    onUpdateSettings = { updated ->
+                        settings = hiddenAppsManager.saveSettings(updated)
+                    },
                     homeIntentTrigger = homeIntentTrigger
                 )
             }
@@ -100,6 +111,8 @@ class MainActivity : FragmentActivity() {
 private fun VaultLauncherApp(
     activity: FragmentActivity,
     hiddenAppsManager: HiddenAppsManager,
+    settings: LauncherSettings,
+    onUpdateSettings: (LauncherSettings) -> Unit,
     homeIntentTrigger: Int
 ) {
     var currentScreen by remember { mutableStateOf(LauncherScreen.HOME) }
@@ -112,6 +125,56 @@ private fun VaultLauncherApp(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                val success = withContext(Dispatchers.IO) {
+                    try {
+                        activity.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(hiddenAppsManager.exportBackupJson().toByteArray(Charsets.UTF_8))
+                        }
+                        true
+                    } catch (_: Throwable) {
+                        false
+                    }
+                }
+                snackbarHostState.showSnackbar(
+                    if (success) "Backup exported successfully" else "Failed to export backup"
+                )
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                val success = withContext(Dispatchers.IO) {
+                    try {
+                        val content = activity.contentResolver.openInputStream(uri)
+                            ?.bufferedReader(Charsets.UTF_8)
+                            ?.use { it.readText() }
+                        content != null && hiddenAppsManager.importBackupJson(content)
+                    } catch (_: Throwable) {
+                        false
+                    }
+                }
+                if (success) {
+                    hiddenPackages = hiddenAppsManager.getHiddenApps()
+                    homePackageOrder = hiddenAppsManager.getHomePackages()
+                    dockPackageOrder = hiddenAppsManager.getDockPackages()
+                    onUpdateSettings(hiddenAppsManager.getSettings())
+                    snackbarHostState.showSnackbar("Backup restored successfully")
+                } else {
+                    snackbarHostState.showSnackbar("Invalid backup file")
+                }
+            }
+        }
+    }
 
     fun refreshInstalledApps() {
         coroutineScope.launch {
@@ -141,14 +204,12 @@ private fun VaultLauncherApp(
         refreshInstalledApps()
     }
 
-    // Pressing the system Home button while inside Vault/Manage immediately locks and returns Home
     LaunchedEffect(homeIntentTrigger) {
         if (homeIntentTrigger > 0 && currentScreen != LauncherScreen.HOME) {
             currentScreen = LauncherScreen.HOME
         }
     }
 
-    // Refresh app list on resume and auto-lock the Vault when leaving the launcher
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -158,7 +219,7 @@ private fun VaultLauncherApp(
                     isDefaultHome = isDefaultLauncher(activity)
                 }
                 Lifecycle.Event.ON_STOP -> {
-                    if (currentScreen != LauncherScreen.HOME) {
+                    if (currentScreen == LauncherScreen.VAULT || currentScreen == LauncherScreen.MANAGE_APPS) {
                         currentScreen = LauncherScreen.HOME
                     }
                 }
@@ -171,8 +232,12 @@ private fun VaultLauncherApp(
         }
     }
 
-    val visibleApps = remember(allApps, hiddenPackages) {
-        allApps.filterNot { hiddenPackages.contains(it.packageName) }
+    val effectiveHidden = remember(hiddenPackages, settings.vaultEnabled) {
+        if (settings.vaultEnabled) hiddenPackages else emptySet()
+    }
+
+    val visibleApps = remember(allApps, effectiveHidden) {
+        allApps.filterNot { effectiveHidden.contains(it.packageName) }
     }
 
     val visibleByPackage = remember(visibleApps) {
@@ -290,6 +355,7 @@ private fun VaultLauncherApp(
     }
 
     fun triggerVaultAuthentication() {
+        if (!settings.vaultEnabled) return
         BiometricHelper.authenticate(
             activity = activity,
             onSuccess = {
@@ -303,8 +369,14 @@ private fun VaultLauncherApp(
         )
     }
 
+    val scaffoldColor = when (settings.themeMode) {
+        ThemeMode.WALLPAPER, ThemeMode.MATERIAL_YOU -> androidx.compose.ui.graphics.Color.Transparent
+        ThemeMode.OLED_BLACK -> androidx.compose.ui.graphics.Color.Black
+        ThemeMode.TITANIUM -> VaultBackground
+    }
+
     Scaffold(
-        containerColor = VaultBackground,
+        containerColor = scaffoldColor,
         snackbarHost = {
             SnackbarHost(
                 hostState = snackbarHostState,
@@ -337,8 +409,13 @@ private fun VaultLauncherApp(
                             homeApps = homeApps,
                             dockApps = dockApps,
                             allVisibleApps = visibleApps,
+                            settings = settings,
                             isDefaultLauncher = isDefaultHome,
                             onOpenDefaultHomeSettings = ::openDefaultHomeSettings,
+                            onOpenSettings = { currentScreen = LauncherScreen.SETTINGS },
+                            onDismissOnboarding = {
+                                onUpdateSettings(settings.copy(hasSeenOnboarding = true))
+                            },
                             onLaunchApp = ::launchApp,
                             onAddToHome = ::addToHome,
                             onRemoveFromHome = ::removeFromHome,
@@ -348,6 +425,21 @@ private fun VaultLauncherApp(
                             onUninstallApp = ::uninstallApp,
                             onOpenAppInfo = ::openAppInfo,
                             onTriggerVault = ::triggerVaultAuthentication
+                        )
+                    }
+                    LauncherScreen.SETTINGS -> {
+                        SettingsScreen(
+                            settings = settings,
+                            isDefaultLauncher = isDefaultHome,
+                            onUpdateSettings = onUpdateSettings,
+                            onOpenDefaultHomeSettings = ::openDefaultHomeSettings,
+                            onExportBackup = {
+                                exportBackupLauncher.launch("vault_launcher_backup.json")
+                            },
+                            onImportBackup = {
+                                importBackupLauncher.launch(arrayOf("application/json", "text/plain"))
+                            },
+                            onBack = { currentScreen = LauncherScreen.HOME }
                         )
                     }
                     LauncherScreen.VAULT -> {
@@ -377,7 +469,6 @@ private fun VaultLauncherApp(
 private fun selectDefaultDockPackages(apps: List<AppInfo>): List<String> {
     if (apps.isEmpty()) return emptyList()
 
-    // Pick at most ONE app per category so Phone/Messages never duplicate
     val categoryBuckets = listOf(
         listOf("dialer", "phone"),
         listOf("messaging", "messages", "mms"),
